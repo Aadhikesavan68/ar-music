@@ -11,6 +11,7 @@ import { SONGS } from '../data/songs';
 
 const FAVORITES_STORAGE_KEY = 'thoovaanam_favorites';
 const VOLUME_STORAGE_KEY = 'thoovaanam_volume';
+const PLAYLISTS_STORAGE_KEY = 'ar_music_playlists';
 
 const AudioPlayerContext = createContext(null);
 
@@ -39,6 +40,34 @@ function loadStoredVolume() {
   }
 }
 
+function loadStoredPlaylists() {
+  try {
+    const raw = localStorage.getItem(PLAYLISTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const validIds = new Set(SONGS.map((song) => song.id));
+    return parsed
+      .filter(
+        (playlist) =>
+          playlist &&
+          typeof playlist.id === 'string' &&
+          typeof playlist.name === 'string'
+      )
+      .map((playlist) => ({
+        id: playlist.id,
+        name: playlist.name,
+        description: typeof playlist.description === 'string' ? playlist.description : '',
+        cover: typeof playlist.cover === 'string' ? playlist.cover : 'rose',
+        songIds: Array.isArray(playlist.songIds)
+          ? [...new Set(playlist.songIds.filter((id) => validIds.has(id)))]
+          : [],
+      }));
+  } catch {
+    return [];
+  }
+}
+
 function getMediaErrorMessage(mediaError) {
   if (!mediaError) return 'Unable to load this audio track.';
   switch (mediaError.code) {
@@ -58,6 +87,7 @@ export function AudioPlayerProvider({ children }) {
   const playRequestIdRef = useRef(0);
   const isSeekingRef = useRef(false);
   const shuffleHistoryRef = useRef([]);
+  const queueSongIdsRef = useRef(null);
 
   const [currentSongId, setCurrentSongId] = useState(SONGS[0].id);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -70,6 +100,7 @@ export function AudioPlayerProvider({ children }) {
   const [isShuffle, setIsShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState('off'); // 'off' | 'all' | 'one'
   const [favorites, setFavorites] = useState(loadStoredFavorites);
+  const [playlists, setPlaylists] = useState(loadStoredPlaylists);
   const [error, setError] = useState(null);
 
   const currentSong = useMemo(
@@ -106,6 +137,14 @@ export function AudioPlayerProvider({ children }) {
     }
   }, [favorites]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(PLAYLISTS_STORAGE_KEY, JSON.stringify(playlists));
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  }, [playlists]);
+
   // Persist volume & sync audio element
   useEffect(() => {
     const audio = getAudio();
@@ -118,8 +157,9 @@ export function AudioPlayerProvider({ children }) {
   }, [volume, isMuted, getAudio]);
 
   const playSong = useCallback(
-    async (song) => {
+    async (song, preserveQueue = false) => {
       if (!song) return;
+      if (!preserveQueue) queueSongIdsRef.current = null;
       const audio = getAudio();
       const requestId = ++playRequestIdRef.current;
 
@@ -167,8 +207,14 @@ export function AudioPlayerProvider({ children }) {
   );
 
   const pickNextShuffleSong = useCallback((excludeId) => {
-    const candidates = SONGS.filter((s) => s.id !== excludeId);
-    if (candidates.length === 0) return SONGS[0];
+    const queue = queueSongIdsRef.current;
+    const songsInQueue = queue
+      ? queue.songIds.map((id) => SONGS.find((song) => song.id === id)).filter(Boolean)
+      : SONGS;
+    const candidates = songsInQueue.filter((song) => song.id !== excludeId);
+    if (candidates.length === 0) {
+      return songsInQueue.find((song) => song.id === excludeId) || SONGS[0];
+    }
     const randomIndex = Math.floor(Math.random() * candidates.length);
     return candidates[randomIndex];
   }, []);
@@ -176,16 +222,21 @@ export function AudioPlayerProvider({ children }) {
   const playNext = useCallback(
     (fromEnded = false) => {
       const active = currentSongRef.current;
-      const currentIndex = SONGS.findIndex((s) => s.id === active.id);
+      const queue = queueSongIdsRef.current;
+      const songList = queue
+        ? queue.songIds.map((id) => SONGS.find((song) => song.id === id)).filter(Boolean)
+        : SONGS;
+      const currentIndex = songList.findIndex((song) => song.id === active.id);
 
       if (isShuffleRef.current) {
         shuffleHistoryRef.current.push(active.id);
         const nextSong = pickNextShuffleSong(active.id);
-        playSong(nextSong);
+        if (queue && !songList.some((song) => song.id === nextSong.id)) return;
+        playSong(nextSong, true);
         return;
       }
 
-      const isLast = currentIndex === SONGS.length - 1;
+      const isLast = currentIndex === songList.length - 1;
       if (fromEnded && isLast && repeatModeRef.current === 'off') {
         const audio = getAudio();
         audio.pause();
@@ -195,8 +246,8 @@ export function AudioPlayerProvider({ children }) {
         return;
       }
 
-      const nextIndex = (currentIndex + 1) % SONGS.length;
-      playSong(SONGS[nextIndex]);
+      const nextIndex = (currentIndex + 1) % songList.length;
+      playSong(songList[nextIndex], true);
     },
     [getAudio, pickNextShuffleSong, playSong]
   );
@@ -207,7 +258,7 @@ export function AudioPlayerProvider({ children }) {
       audio.currentTime = 0;
       setCurrentTime(0);
       if (!isPlaying) {
-        playSong(currentSongRef.current);
+        playSong(currentSongRef.current, Boolean(queueSongIdsRef.current));
       }
       return;
     }
@@ -216,14 +267,18 @@ export function AudioPlayerProvider({ children }) {
       const prevId = shuffleHistoryRef.current.pop();
       const prevSong = SONGS.find((s) => s.id === prevId);
       if (prevSong) {
-        playSong(prevSong);
+        playSong(prevSong, Boolean(queueSongIdsRef.current));
         return;
       }
     }
 
-    const currentIndex = SONGS.findIndex((s) => s.id === currentSongRef.current.id);
-    const prevIndex = (currentIndex - 1 + SONGS.length) % SONGS.length;
-    playSong(SONGS[prevIndex]);
+    const queue = queueSongIdsRef.current;
+    const songList = queue
+      ? queue.songIds.map((id) => SONGS.find((song) => song.id === id)).filter(Boolean)
+      : SONGS;
+    const currentIndex = songList.findIndex((song) => song.id === currentSongRef.current.id);
+    const prevIndex = (currentIndex - 1 + songList.length) % songList.length;
+    playSong(songList[prevIndex], Boolean(queue));
   }, [getAudio, isPlaying, playSong]);
 
   const togglePlayPause = useCallback(async () => {
@@ -231,7 +286,7 @@ export function AudioPlayerProvider({ children }) {
     const active = currentSongRef.current;
 
     if (!audio.src || audio.error) {
-      await playSong(active);
+      await playSong(active, Boolean(queueSongIdsRef.current));
       return;
     }
 
@@ -320,6 +375,118 @@ export function AudioPlayerProvider({ children }) {
       prev.includes(songId) ? prev.filter((id) => id !== songId) : [...prev, songId]
     );
   }, []);
+
+  const createPlaylist = useCallback((details) => {
+    const playlist = {
+      id: `playlist-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name: details.name.trim(),
+      description: details.description.trim(),
+      cover: details.cover,
+      songIds: [],
+    };
+    setPlaylists((prev) => [...prev, playlist]);
+    return playlist;
+  }, []);
+
+  const updatePlaylist = useCallback((playlistId, details) => {
+    setPlaylists((prev) =>
+      prev.map((playlist) =>
+        playlist.id === playlistId
+          ? {
+              ...playlist,
+              name: details.name.trim(),
+              description: details.description.trim(),
+              cover: details.cover,
+            }
+          : playlist
+      )
+    );
+  }, []);
+
+  const deletePlaylist = useCallback((playlistId) => {
+    setPlaylists((prev) => prev.filter((playlist) => playlist.id !== playlistId));
+    if (queueSongIdsRef.current?.playlistId === playlistId) {
+      queueSongIdsRef.current = null;
+    }
+  }, []);
+
+  const addSongToPlaylist = useCallback((playlistId, songId) => {
+    if (!SONGS.some((song) => song.id === songId)) return;
+    const activeQueue = queueSongIdsRef.current;
+    if (
+      activeQueue?.playlistId === playlistId &&
+      !activeQueue.songIds.includes(songId)
+    ) {
+      queueSongIdsRef.current = {
+        ...activeQueue,
+        songIds: [...activeQueue.songIds, songId],
+      };
+    }
+    setPlaylists((prev) =>
+      prev.map((playlist) =>
+        playlist.id === playlistId && !playlist.songIds.includes(songId)
+          ? { ...playlist, songIds: [...playlist.songIds, songId] }
+          : playlist
+      )
+    );
+  }, []);
+
+  const removeSongFromPlaylist = useCallback((playlistId, songId) => {
+    const activeQueue = queueSongIdsRef.current;
+    if (activeQueue?.playlistId === playlistId) {
+      const songIds = activeQueue.songIds.filter((id) => id !== songId);
+      queueSongIdsRef.current = songIds.length
+        ? { ...activeQueue, songIds }
+        : null;
+    }
+    setPlaylists((prev) =>
+      prev.map((playlist) =>
+        playlist.id === playlistId
+          ? { ...playlist, songIds: playlist.songIds.filter((id) => id !== songId) }
+          : playlist
+      )
+    );
+  }, []);
+
+  const selectPlaylistSong = useCallback(
+    (playlist, songId) => {
+      if (!playlist) return;
+      const songIds = [...new Set(playlist.songIds)].filter((id) =>
+        SONGS.some((song) => song.id === id)
+      );
+      if (!songIds.includes(songId)) return;
+      queueSongIdsRef.current = { playlistId: playlist.id, songIds };
+      shuffleHistoryRef.current = [];
+      if (currentSongRef.current?.id === songId) {
+        togglePlayPause();
+        return;
+      }
+      const target = SONGS.find((song) => song.id === songId);
+      if (target) playSong(target, true);
+    },
+    [playSong, togglePlayPause]
+  );
+
+  const playPlaylist = useCallback(
+    (playlist, songId) => {
+      if (!playlist) return;
+      const songIds = [...new Set(playlist.songIds)].filter((id) =>
+        SONGS.some((song) => song.id === id)
+      );
+      if (songIds.length === 0) return;
+      const targetId = songIds.includes(songId) ? songId : songIds[0];
+      const target = SONGS.find((song) => song.id === targetId);
+      shuffleHistoryRef.current = [];
+      queueSongIdsRef.current = { playlistId: playlist.id, songIds };
+      if (target) playSong(target, true);
+    },
+    [playSong]
+  );
+
+  const retryCurrentSong = useCallback(() => {
+    const activeSong = currentSongRef.current;
+    if (activeSong) playSong(activeSong, Boolean(queueSongIdsRef.current));
+  }, [playSong]);
 
   const isFavorite = useCallback(
     (songId) => favorites.includes(songId),
@@ -461,6 +628,7 @@ export function AudioPlayerProvider({ children }) {
       isShuffle,
       repeatMode,
       favorites,
+      playlists,
       error,
       playSong,
       selectOrToggleSong,
@@ -475,6 +643,14 @@ export function AudioPlayerProvider({ children }) {
       cycleRepeat,
       toggleFavorite,
       isFavorite,
+      createPlaylist,
+      updatePlaylist,
+      deletePlaylist,
+      addSongToPlaylist,
+      removeSongFromPlaylist,
+      playPlaylist,
+      selectPlaylistSong,
+      retryCurrentSong,
       dismissError,
     }),
     [
@@ -489,6 +665,7 @@ export function AudioPlayerProvider({ children }) {
       isShuffle,
       repeatMode,
       favorites,
+      playlists,
       error,
       playSong,
       selectOrToggleSong,
@@ -503,6 +680,14 @@ export function AudioPlayerProvider({ children }) {
       cycleRepeat,
       toggleFavorite,
       isFavorite,
+      createPlaylist,
+      updatePlaylist,
+      deletePlaylist,
+      addSongToPlaylist,
+      removeSongFromPlaylist,
+      playPlaylist,
+      selectPlaylistSong,
+      retryCurrentSong,
       dismissError,
     ]
   );

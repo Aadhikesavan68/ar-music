@@ -1,10 +1,10 @@
-import { Heart, Loader2, Pause, Play } from 'lucide-react';
+import { Heart, Loader2, Pause, Play, X } from 'lucide-react';
 import { useAudioPlayer } from '../context/AudioPlayerContext';
 import { formatTime } from '../utils/formatTime';
 import { AlbumArt } from './AlbumArt';
-import { EqualizerBars } from './EqualizerBars';
+import { PlaylistPicker } from './PlaylistPicker';
 
-export function SongRow({ song, index }) {
+export function SongRow({ song, index, onCreatePlaylist, onRemove, onSelect }) {
   const {
     currentSong,
     isPlaying,
@@ -17,108 +17,42 @@ export function SongRow({ song, index }) {
 
   const isActive = currentSong?.id === song.id;
   const isCurrentlyPlaying = isActive && isPlaying;
-  const isCurrentlyLoading = isActive && isLoading;
   const liked = isFavorite(song.id);
-  const trackDuration = durationsById[song.id];
+  const handleSelect = () => {
+    if (onSelect) onSelect(song);
+    else selectOrToggleSong(song);
+  };
 
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => selectOrToggleSong(song)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          selectOrToggleSong(song);
-        }
-      }}
-      aria-label={`${isCurrentlyPlaying ? 'Pause' : 'Play'} ${song.title}`}
-      className={`group grid grid-cols-[28px_1fr_auto] sm:grid-cols-[38px_1fr_130px_92px] items-center gap-3 sm:gap-4 rounded-xl px-3 py-2.5 transition-all duration-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 ${
-        isActive
-          ? 'border border-purple-400/25 bg-gradient-to-r from-purple-500/[0.14] via-violet-500/[0.06] to-transparent'
-          : 'border border-transparent hover:bg-white/[0.04]'
-      }`}
-    >
-      {/* Index / Play indicator */}
-      <div className="flex items-center justify-center text-sm font-medium">
-        {isCurrentlyLoading ? (
-          <Loader2 className="h-4 w-4 animate-spin text-purple-400" />
-        ) : isCurrentlyPlaying ? (
-          <>
-            <span className="group-hover:hidden">
-              <EqualizerBars className="h-4 w-4" />
-            </span>
-            <Pause className="hidden h-4 w-4 fill-purple-300 text-purple-300 group-hover:block" />
-          </>
-        ) : (
-          <>
-            <span
-              className={`tabular-nums group-hover:hidden ${
-                isActive ? 'text-purple-300 font-semibold' : 'text-zinc-500'
-              }`}
-            >
-              {String(index + 1).padStart(2, '0')}
-            </span>
-            <Play className="hidden h-4 w-4 fill-white text-white group-hover:block" />
-          </>
-        )}
-      </div>
+    <div className={`group grid grid-cols-[32px_1fr_auto] items-center gap-2 rounded-xl border px-2.5 py-2 transition sm:grid-cols-[40px_1fr_125px_112px] sm:gap-3 ${
+      isActive ? 'border-rose-100 bg-[#fff7f8]' : 'border-transparent hover:bg-[#fbf6f4]'
+    }`}>
+      <button type="button" onClick={handleSelect} aria-label={`${isCurrentlyPlaying ? 'Pause' : 'Play'} ${song.title}`} className="flex h-8 w-8 items-center justify-center rounded-lg text-[#aa9aa5] hover:bg-white hover:text-[#ce6d88]">
+        {isLoading && isActive ? <Loader2 className="h-4 w-4 animate-spin" /> : isCurrentlyPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
+      </button>
 
-      {/* Cover + Title */}
-      <div className="flex min-w-0 items-center gap-3">
-        <AlbumArt
-          song={song}
-          size="xs"
-          isPlaying={isCurrentlyPlaying}
-          showTitle={false}
-        />
-        <div className="min-w-0">
-          <p
-            className={`truncate text-sm font-semibold transition-colors ${
-              isActive ? 'text-purple-300' : 'text-zinc-100 group-hover:text-white'
-            }`}
-          >
-            {song.title}
-          </p>
-          <p className="truncate text-xs text-zinc-400">{song.subtitle}</p>
-        </div>
-      </div>
-
-      {/* Mood / Tag */}
-      <div className="hidden sm:flex items-center">
-        <span
-          className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-            isActive
-              ? 'border-purple-400/30 bg-purple-500/15 text-purple-200'
-              : 'border-white/[0.06] bg-white/[0.03] text-zinc-400'
-          }`}
-        >
-          {song.tag}
+      <button type="button" onClick={handleSelect} className="flex min-w-0 items-center gap-2.5 text-left">
+        <AlbumArt song={song} size="xs" isPlaying={isCurrentlyPlaying} showTitle={false} />
+        <span className="min-w-0">
+          <span className={`block truncate text-sm font-semibold ${isActive ? 'text-[#cb6d88]' : 'text-[#443b43]'}`}>{song.title}</span>
+          <span className="block truncate text-xs text-[#9b8e98]">{song.subtitle}</span>
         </span>
-      </div>
+      </button>
 
-      {/* Actions + Duration */}
-      <div className="flex items-center justify-end gap-3">
+      <span className="hidden text-xs font-medium text-[#a1939d] sm:block">{song.tag}</span>
+
+      <div className="flex items-center justify-end gap-0.5">
+        <PlaylistPicker song={song} onCreate={onCreatePlaylist} />
         <button
           type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            toggleFavorite(song.id);
-          }}
-          aria-label={
-            liked ? `Remove ${song.title} from favorites` : `Add ${song.title} to favorites`
-          }
-          className={`rounded-full p-1.5 transition-all hover:scale-110 ${
-            liked
-              ? 'text-purple-400'
-              : 'text-zinc-500 opacity-100 sm:opacity-0 group-hover:opacity-100 hover:text-white'
-          }`}
+          onClick={() => onRemove ? onRemove(song.id) : toggleFavorite(song.id)}
+          aria-label={onRemove ? `Remove ${song.title} from playlist` : liked ? `Remove ${song.title} from favorites` : `Add ${song.title} to favorites`}
+          className={`rounded-full p-1.5 transition hover:text-rose-500 ${onRemove ? 'text-[#aa9aa5]' : liked ? 'text-rose-500' : 'text-[#b5a8b0]'}`}
         >
-          <Heart className={`h-4 w-4 ${liked ? 'fill-purple-400' : ''}`} />
+          {onRemove ? <X className="h-4 w-4" /> : <Heart className={`h-4 w-4 ${liked ? 'fill-rose-400' : ''}`} />}
         </button>
-
-        <span className="w-10 text-right text-xs tabular-nums text-zinc-400">
-          {trackDuration ? formatTime(trackDuration) : 'MP3'}
+        <span className="w-10 text-right text-xs tabular-nums text-[#a1939d]">
+          {durationsById[song.id] ? formatTime(durationsById[song.id]) : 'MP3'}
         </span>
       </div>
     </div>
