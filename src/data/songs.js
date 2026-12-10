@@ -2,7 +2,7 @@ export const SONGS = [
   {
     id: 'thoovaanam',
     title: 'Thoovaanam',
-    subtitle: 'Monsoon Echoes',
+    subtitle: 'Ennaval',
     tag: 'Featured',
     url: 'https://res.cloudinary.com/ygygupma/video/upload/v1796796005/Thoovaanam.mp3',
     gradient: 'from-violet-600 via-purple-800 to-slate-950',
