@@ -2,5 +2,13 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
   "buildCommand": "npm run build",
-  "outputDirectory": "dist"
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/login", "destination": "/" },
+    { "source": "/signup", "destination": "/" },
+    { "source": "/forgot-password", "destination": "/" },
+    { "source": "/verify-email", "destination": "/" },
+    { "source": "/reset-password", "destination": "/" },
+    { "source": "/auth/callback", "destination": "/" }
+  ]
 }
