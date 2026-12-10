@@ -12,20 +12,42 @@ import { SONGS } from '../data/songs';
 const FAVORITES_STORAGE_KEY = 'thoovaanam_favorites';
 const VOLUME_STORAGE_KEY = 'thoovaanam_volume';
 const PLAYLISTS_STORAGE_KEY = 'ar_music_playlists';
+const LEGACY_DATA_OWNER_KEY = 'ar_music_legacy_data_owner';
 
 const AudioPlayerContext = createContext(null);
 
-function loadStoredFavorites() {
+function loadStoredUserData(storageKey, userId, normalize) {
+  if (!userId) return normalize(null);
+
   try {
-    const raw = localStorage.getItem(FAVORITES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const validIds = new Set(SONGS.map((s) => s.id));
-    return parsed.filter((id) => validIds.has(id));
+    const accountStorageKey = `${storageKey}:${userId}`;
+    const accountData = localStorage.getItem(accountStorageKey);
+    if (accountData !== null) return normalize(JSON.parse(accountData));
+
+    const legacyOwner = localStorage.getItem(LEGACY_DATA_OWNER_KEY);
+    if (legacyOwner && legacyOwner !== userId) return normalize(null);
+
+    const legacyData = localStorage.getItem(storageKey);
+    if (legacyData === null) return normalize(null);
+
+    if (!legacyOwner) localStorage.setItem(LEGACY_DATA_OWNER_KEY, userId);
+    const parsed = normalize(JSON.parse(legacyData));
+    localStorage.setItem(accountStorageKey, JSON.stringify(parsed));
+    localStorage.removeItem(storageKey);
+    return parsed;
   } catch {
-    return [];
+    return normalize(null);
   }
+}
+
+function normalizeFavorites(parsed) {
+  if (!Array.isArray(parsed)) return [];
+  const validIds = new Set(SONGS.map((song) => song.id));
+  return parsed.filter((id) => validIds.has(id));
+}
+
+function loadStoredFavorites(userId) {
+  return loadStoredUserData(FAVORITES_STORAGE_KEY, userId, normalizeFavorites);
 }
 
 function loadStoredVolume() {
@@ -40,32 +62,29 @@ function loadStoredVolume() {
   }
 }
 
-function loadStoredPlaylists() {
-  try {
-    const raw = localStorage.getItem(PLAYLISTS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const validIds = new Set(SONGS.map((song) => song.id));
-    return parsed
-      .filter(
-        (playlist) =>
-          playlist &&
-          typeof playlist.id === 'string' &&
-          typeof playlist.name === 'string'
-      )
-      .map((playlist) => ({
-        id: playlist.id,
-        name: playlist.name,
-        description: typeof playlist.description === 'string' ? playlist.description : '',
-        cover: typeof playlist.cover === 'string' ? playlist.cover : 'rose',
-        songIds: Array.isArray(playlist.songIds)
-          ? [...new Set(playlist.songIds.filter((id) => validIds.has(id)))]
-          : [],
-      }));
-  } catch {
-    return [];
-  }
+function normalizePlaylists(parsed) {
+  if (!Array.isArray(parsed)) return [];
+  const validIds = new Set(SONGS.map((song) => song.id));
+  return parsed
+    .filter(
+      (playlist) =>
+        playlist &&
+        typeof playlist.id === 'string' &&
+        typeof playlist.name === 'string'
+    )
+    .map((playlist) => ({
+      id: playlist.id,
+      name: playlist.name,
+      description: typeof playlist.description === 'string' ? playlist.description : '',
+      cover: typeof playlist.cover === 'string' ? playlist.cover : 'rose',
+      songIds: Array.isArray(playlist.songIds)
+        ? [...new Set(playlist.songIds.filter((id) => validIds.has(id)))]
+        : [],
+    }));
+}
+
+function loadStoredPlaylists(userId) {
+  return loadStoredUserData(PLAYLISTS_STORAGE_KEY, userId, normalizePlaylists);
 }
 
 function getMediaErrorMessage(mediaError) {
@@ -82,7 +101,7 @@ function getMediaErrorMessage(mediaError) {
   }
 }
 
-export function AudioPlayerProvider({ children }) {
+export function AudioPlayerProvider({ children, userId }) {
   const audioRef = useRef(null);
   const playRequestIdRef = useRef(0);
   const isSeekingRef = useRef(false);
@@ -99,8 +118,8 @@ export function AudioPlayerProvider({ children }) {
   const [isMuted, setIsMuted] = useState(false);
   const [isShuffle, setIsShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState('off'); // 'off' | 'all' | 'one'
-  const [favorites, setFavorites] = useState(loadStoredFavorites);
-  const [playlists, setPlaylists] = useState(loadStoredPlaylists);
+  const [favorites, setFavorites] = useState(() => loadStoredFavorites(userId));
+  const [playlists, setPlaylists] = useState(() => loadStoredPlaylists(userId));
   const [error, setError] = useState(null);
 
   const currentSong = useMemo(
@@ -131,19 +150,19 @@ export function AudioPlayerProvider({ children }) {
   // Persist favorites
   useEffect(() => {
     try {
-      localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(favorites));
+      localStorage.setItem(`${FAVORITES_STORAGE_KEY}:${userId}`, JSON.stringify(favorites));
     } catch {
       // Ignore storage quota / privacy mode errors
     }
-  }, [favorites]);
+  }, [favorites, userId]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(PLAYLISTS_STORAGE_KEY, JSON.stringify(playlists));
+      localStorage.setItem(`${PLAYLISTS_STORAGE_KEY}:${userId}`, JSON.stringify(playlists));
     } catch {
       // Ignore storage quota / privacy mode errors
     }
-  }, [playlists]);
+  }, [playlists, userId]);
 
   // Persist volume & sync audio element
   useEffect(() => {
@@ -613,6 +632,13 @@ export function AudioPlayerProvider({ children }) {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [togglePlayPause]);
+
+  useEffect(
+    () => () => {
+      audioRef.current?.pause();
+    },
+    []
+  );
 
   const value = useMemo(
     () => ({

@@ -5,6 +5,7 @@ import {
   Heart,
   ListMusic,
   Loader2,
+  LogOut,
   Music2,
   Pause,
   Play,
@@ -15,6 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAudioPlayer } from '../context/AudioPlayerContext';
+import { useAuth } from '../context/AuthContext';
+import { getAuthErrorMessage } from '../lib/auth';
 import { AlbumArt } from './AlbumArt';
 import { BrandLogo } from './BrandLogo';
 import { PlaylistDialog, PLAYLIST_COVERS } from './PlaylistDialog';
@@ -43,6 +46,9 @@ export function MainContent({ activeView, onNavigate, selectedPlaylistId, search
   const searchInputRef = useRef(null);
   const [dialog, setDialog] = useState(null);
   const [pendingSongId, setPendingSongId] = useState(null);
+  const [logoutError, setLogoutError] = useState('');
+  const [loggingOut, setLoggingOut] = useState(false);
+  const { user, logout } = useAuth();
   const {
     songs,
     currentSong,
@@ -122,6 +128,17 @@ export function MainContent({ activeView, onNavigate, selectedPlaylistId, search
     }
   };
 
+  const handleLogout = async () => {
+    setLogoutError('');
+    setLoggingOut(true);
+    try {
+      await logout();
+    } catch (error) {
+      setLogoutError(getAuthErrorMessage(error));
+      setLoggingOut(false);
+    }
+  };
+
   const contentTitle =
     activeView === 'favorites'
       ? 'Liked songs'
@@ -178,6 +195,22 @@ export function MainContent({ activeView, onNavigate, selectedPlaylistId, search
             </button>
           )}
         </div>
+
+        <div className="flex items-center gap-2 sm:ml-auto">
+          <span className="hidden max-w-36 truncate text-xs font-semibold text-[#8d7e89] sm:block">
+            {user?.user_metadata?.full_name || user?.email}
+          </span>
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={loggingOut}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#eee2e6] bg-white/80 px-3 py-2 text-xs font-bold text-[#977987] transition hover:border-rose-200 hover:bg-[#fff7f8] hover:text-[#bd718b] disabled:cursor-wait disabled:opacity-60"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>{loggingOut ? 'Signing out…' : 'Sign out'}</span>
+          </button>
+        </div>
+        {logoutError && <p role="alert" className="order-4 w-full text-right text-xs font-medium text-rose-600">{logoutError}</p>}
       </header>
 
       <div className="relative z-10 space-y-9 px-4 py-6 pb-12 sm:px-7 lg:px-9">
